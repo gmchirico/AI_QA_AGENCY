@@ -1,0 +1,21 @@
+# Configurable schedules. Target can be the whole project, a feature, or a release.
+schedules:
+  - name: nightly-smoke
+    cron: "CRON_TZ=Europe/Madrid 0 2 * * *"
+    target: { type: project }
+    coverage: smoke
+
+  - name: new-build-release-test
+    trigger: new_build          # poll Play internal track / TestFlight / web deploy hook
+    target: { type: release, notes_from: context/release_notes.md }
+    coverage: release
+
+  - name: matching-deep-dive
+    cron: "CRON_TZ=Europe/Madrid 0 9 * * 1"
+    target: { type: feature, feature: matching, scenarios: [lead_property_match] }
+    coverage: deep
+
+budget:
+  max_parallel_cells: 6
+  max_minutes_per_cell: 25
+  monthly_llm_budget_eur: 0     # set before going live

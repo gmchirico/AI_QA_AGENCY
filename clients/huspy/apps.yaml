@@ -1,0 +1,42 @@
+# Test matrix source of truth for Huspy. The orchestrator expands this into run cells:
+#   brand x market x surface x locale x persona
+client: huspy
+
+brands:
+  huspy:
+    markets: [ae, es, it]
+    rtl: false
+  wiyana:
+    markets: [sa]
+    rtl: true
+
+markets:
+  ae: { locales: [en, ar], currency: AED, phone_prefix: "+971" }
+  es: { locales: [es, en], currency: EUR, phone_prefix: "+34" }
+  it: { locales: [it, en], currency: EUR, phone_prefix: "+39" }
+  sa: { locales: [ar, en], currency: SAR, phone_prefix: "+966" }   # confirm en exists on Wiyana
+
+surfaces:
+  web:
+    driver: playwright
+    browsers: [chromium, webkit]          # webkit ~ Safari
+    viewports: [desktop_1440, mobile_390]
+    base_urls:                            # TODO from client
+      huspy: { ae: "", es: "", it: "" }
+      wiyana: { sa: "" }
+  android:
+    driver: appium                        # or maestro for scripted regressions
+    devices: [pixel_8_api_35, low_end_api_30]
+    app_ids: { huspy: com.huspy.agent, wiyana: "" }
+    build_source: play_internal_track      # or firebase_app_distribution / apk path
+  ios:
+    driver: appium                        # XCUITest; needs macOS + Xcode
+    devices: [iphone_16, iphone_se_3]
+    app_ids: { huspy: "6753942153", wiyana: "" }
+    build_source: testflight               # or simulator .app from CI
+
+# Cost control: not every persona runs on every cell.
+coverage_policy:
+  smoke: { personas: [busy_agent], cells: all }
+  release: { personas: all, cells: "primary_locale_per_market x all_surfaces" }
+  deep:   { personas: all, cells: all }

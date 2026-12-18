@@ -1,0 +1,40 @@
+# Multi-actor: agent A has a buyer lead, agent B lists a matching property -> both get the match.
+id: lead_property_match
+risk: high
+applies_to: { brands: [huspy, wiyana], markets: all, surfaces: [web, android, ios] }
+actors:
+  agent_a: { account: "{market}.agent_1", surface: any }
+  agent_b: { account: "{market}.agent_2", surface: any }     # run cross-surface: A on web, B on iOS, etc.
+
+state: {}   # filled at runtime: lead_id, property_id
+
+steps:
+  - actor: agent_a
+    do: "Create buyer lead QA-AGENCY-{runId}-L1: budget {budget}, area {area}, {beds} beds, apartment, buy"
+    save: lead_id
+  - actor: agent_b
+    do: "Create property listing QA-AGENCY-{runId}-P1 in {area}, price within budget, {beds} beds, apartment, for sale"
+    save: property_id
+  - sync: both_created
+  - actor: agent_a
+    expect: "Within {match_sla} the lead shows property P1 as a match (in-app + notification)"
+  - actor: agent_b
+    expect: "Property P1 shows a matching buyer from another agent; agent A's client PII is NOT visible beyond what policy allows"
+  - actor: agent_b
+    do: "Request/accept collaboration on the match"
+  - actor: agent_a
+    expect: "Collaboration request received; accepting it shows agreed split/terms"
+  - cleanup: [property_id, lead_id]
+
+data_by_market:
+  ae: { area: "Dubai Marina", budget: "2,000,000 AED", beds: 2 }
+  es: { area: "Chamberí, Madrid", budget: "450.000 €", beds: 2 }
+  it: { area: "Milano Città Studi", budget: "380.000 €", beds: 2 }
+  sa: { area: "حي الملقا، الرياض", budget: "1,500,000 SAR", beds: 3 }
+
+negative_variants:
+  - "Property price 20% over budget -> no match"
+  - "Same agent owns lead and property -> internal match behaviour per spec"
+  - "Cross-market (lead in es, property in it) -> no match"
+  - "Agent B deletes property -> match disappears for agent A"
+match_sla: "TBD from client (default 5 min)"

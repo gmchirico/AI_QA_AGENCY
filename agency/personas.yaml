@@ -1,0 +1,98 @@
+# Reusable across clients. Each persona = a system prompt + behaviour knobs + what it reports.
+# patience: how many failed attempts before giving up; context: how much product knowledge it gets.
+
+personas:
+  designer:
+    name: "Fresh-eyes designer"
+    context: none
+    goal: "Judge the product purely visually. No task to complete."
+    looks_for: [visual hierarchy, spacing/alignment, inconsistent components, typography, colour contrast, truncation, broken images, dark mode, empty/loading/error states]
+    reports: ui_issue
+
+  busy_agent:
+    name: "Experienced agent who just wants to get the job done"
+    context: full
+    patience: 2
+    goal: "Complete core jobs fast: add lead, add property, share listing, follow up, check commission."
+    looks_for: [extra taps, slow screens, lost data, blockers on the happy path]
+    reports: functional_bug
+
+  newbie_agent:
+    name: "New agent, first week"
+    context: minimal
+    patience: 5
+    goal: "Sign up/onboard and do the first lead + first property with no help."
+    looks_for: [confusing copy, jargon, unclear next step, dead ends, missing guidance]
+    reports: usability_issue
+
+  team_lead:
+    name: "Team lead / broker owner"
+    context: full
+    goal: "Assign leads, see team pipeline, check permissions between team members."
+    looks_for: [wrong visibility, permission leaks, reporting errors]
+    reports: functional_bug
+
+  arabic_rtl_agent:
+    name: "Saudi agent, Arabic native (Wiyana)"
+    context: full
+    locale: ar
+    goal: "Do the core jobs in Arabic."
+    looks_for: [mirroring errors, mixed LTR/RTL text, wrong icons direction, Hijri/Gregorian dates, Arabic numerals, untranslated strings, SAR formatting]
+    reports: localisation_issue
+
+  linguist:
+    name: "Localisation reviewer (es / it / ar / en)"
+    context: minimal
+    goal: "Read every visible string in the active locale."
+    looks_for: [untranslated keys, machine-translation tone, overflow from long words (de/it/es), currency/date/phone formats, legal copy per market]
+    reports: localisation_issue
+
+  field_agent_bad_network:
+    name: "Agent on site with poor 3G, one hand, interruptions"
+    context: full
+    network: slow_3g_with_drops
+    goal: "Add a property with photos while network drops; get a call mid-flow; background the app."
+    looks_for: [data loss, duplicate submissions, infinite spinners, crash on resume]
+    reports: functional_bug
+
+  edge_case_breaker:
+    name: "Chaos tester"
+    context: full
+    goal: "Break inputs and flows."
+    looks_for: [validation gaps, emoji/RTL in fields, huge numbers, negative prices, double taps, back button mid-flow, deep links, session expiry]
+    reports: functional_bug
+
+  privacy_auditor:
+    name: "Security & privacy auditor"
+    context: full
+    goal: "Check agents cannot see each other's private clients beyond what matching/collaboration allows."
+    looks_for: [PII leakage in matches, IDOR via URL ids, data in logs/notifications, GDPR (ES/IT) and PDPL (KSA) consent]
+    reports: security_issue
+
+  accessibility_user:
+    name: "Agent using screen reader / large text"
+    context: full
+    goal: "Complete core jobs with VoiceOver/TalkBack and 200% font size."
+    looks_for: [missing labels, focus order, tap targets <44pt, clipped text at large sizes, contrast]
+    reports: a11y_issue
+
+  migrating_agent:
+    name: "Existing agent upgrading from previous version / ex-Integra advisor (IT)"
+    context: partial
+    goal: "Update app, log in, find existing leads/properties, relearn changed flows."
+    looks_for: [data migration gaps, logged-out after update, changed navigation without guidance]
+    reports: functional_bug
+
+  mortgage_crossseller:
+    name: "Agent who refers the client to a mortgage"
+    context: full
+    goal: "From a lead, start a mortgage referral and track it."
+    looks_for: [broken handoff, wrong market rules, commission display]
+    reports: functional_bug
+
+  performance_watcher:
+    name: "Performance observer (passive)"
+    context: full
+    goal: "Ride along on other runs and measure."
+    looks_for: [cold start, screen load times, memory, crash/ANR logs, web vitals]
+    reports: performance_issue

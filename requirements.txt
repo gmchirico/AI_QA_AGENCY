@@ -1,0 +1,6 @@
+pyyaml>=6
+playwright>=1.48
+Appium-Python-Client>=4
+claude-agent-sdk
+python-dotenv
+requests

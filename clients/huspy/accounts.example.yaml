@@ -1,0 +1,25 @@
+# Copy to accounts.yaml (git-ignored). Values are env var NAMES, never secrets.
+# One block per market. Multi-actor scenarios reference e.g. "es.agent_1".
+ae:
+  agent_1:   { user_env: HUSPY_AE_AGENT1_USER,  pass_env: HUSPY_AE_AGENT1_PASS }
+  agent_2:   { user_env: HUSPY_AE_AGENT2_USER,  pass_env: HUSPY_AE_AGENT2_PASS }
+  agent_3:   { user_env: HUSPY_AE_AGENT3_USER,  pass_env: HUSPY_AE_AGENT3_PASS }
+  team_lead: { user_env: HUSPY_AE_LEAD_USER,    pass_env: HUSPY_AE_LEAD_PASS }
+es:
+  agent_1:   { user_env: HUSPY_ES_AGENT1_USER,  pass_env: HUSPY_ES_AGENT1_PASS }
+  agent_2:   { user_env: HUSPY_ES_AGENT2_USER,  pass_env: HUSPY_ES_AGENT2_PASS }
+  agent_3:   { user_env: HUSPY_ES_AGENT3_USER,  pass_env: HUSPY_ES_AGENT3_PASS }
+  team_lead: { user_env: HUSPY_ES_LEAD_USER,    pass_env: HUSPY_ES_LEAD_PASS }
+it:
+  agent_1:   { user_env: HUSPY_IT_AGENT1_USER,  pass_env: HUSPY_IT_AGENT1_PASS }
+  agent_2:   { user_env: HUSPY_IT_AGENT2_USER,  pass_env: HUSPY_IT_AGENT2_PASS }
+  agent_3:   { user_env: HUSPY_IT_AGENT3_USER,  pass_env: HUSPY_IT_AGENT3_PASS }
+  team_lead: { user_env: HUSPY_IT_LEAD_USER,    pass_env: HUSPY_IT_LEAD_PASS }
+sa:   # Wiyana
+  agent_1:   { user_env: WIYANA_SA_AGENT1_USER, pass_env: WIYANA_SA_AGENT1_PASS }
+  agent_2:   { user_env: WIYANA_SA_AGENT2_USER, pass_env: WIYANA_SA_AGENT2_PASS }
+  agent_3:   { user_env: WIYANA_SA_AGENT3_USER, pass_env: WIYANA_SA_AGENT3_PASS }
+  team_lead: { user_env: WIYANA_SA_LEAD_USER,   pass_env: WIYANA_SA_LEAD_PASS }
+otp:
+  mode: fixed_test_otp      # ask client: fixed OTP on staging, or test phone numbers
+  value_env: HUSPY_STAGING_TEST_OTP
