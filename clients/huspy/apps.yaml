@@ -2,6 +2,11 @@
 #   brand x market x surface x locale x persona
 client: huspy
 
+# Where testers run. allow_writes=false -> testers only look (use cases with writes are skipped).
+environment:
+  name: staging            # staging | production
+  allow_writes: true       # set false if you only have production access
+
 brands:
   huspy:
     markets: [ae, es, it]
@@ -18,6 +23,7 @@ markets:
 
 surfaces:
   web:
+    enabled: true
     driver: playwright
     browsers: [chromium, webkit]          # webkit ~ Safari
     viewports: [desktop_1440, mobile_390]
@@ -25,12 +31,14 @@ surfaces:
       huspy: { ae: "", es: "", it: "" }
       wiyana: { sa: "" }
   android:
-    driver: appium                        # or maestro for scripted regressions
+    enabled: false                        # true once the emulator has the app installed
+    driver: mobile-mcp                        # or maestro for scripted regressions
     devices: [pixel_8_api_35, low_end_api_30]
     app_ids: { huspy: com.huspy.agent, wiyana: "" }
     build_source: play_internal_track      # or firebase_app_distribution / apk path
   ios:
-    driver: appium                        # XCUITest; needs macOS + Xcode
+    enabled: false                        # needs a simulator build from Huspy or a real iPhone
+    driver: mobile-mcp                        # XCUITest; needs macOS + Xcode
     devices: [iphone_16, iphone_se_3]
     app_ids: { huspy: "6753942153", wiyana: "" }
     build_source: testflight               # or simulator .app from CI

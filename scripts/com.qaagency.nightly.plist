@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Install: see TONIGHT.md step 6. Replace REPO_PATH with the absolute path of this repo. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.qaagency.nightly</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>-lc</string>
+    <string>REPO_PATH/scripts/nightly.sh huspy</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict><key>Hour</key><integer>1</integer><key>Minute</key><integer>0</integer></dict>
+  <key>StandardOutPath</key><string>/tmp/qa-agency-nightly.log</string>
+  <key>StandardErrorPath</key><string>/tmp/qa-agency-nightly.err</string>
+</dict>
+</plist>

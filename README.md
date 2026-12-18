@@ -1,5 +1,7 @@
 # QA Agency — setup & instructions
 
+> **Going live tonight? Follow [TONIGHT.md](TONIGHT.md).**
+
 AI QA agency: a **PO agent** plans each run, **persona tester agents** test web + Android + iOS across brands/markets/locales, **multi-actor scenarios** emulate several agents interacting (lead ↔ property match), and findings are triaged into your tracker. First client: **Huspy / Wiyana**.
 
 ## Folder layout
@@ -17,6 +19,7 @@ qa-agency/
 │   ├── apps.yaml                 # test matrix: brands x markets x surfaces x locales
 │   ├── accounts.example.yaml     # test-account slots -> copy to accounts.yaml
 │   ├── schedules.yaml            # nightly / on-new-build / feature deep dives
+│   ├── use_cases.yaml            # 15 single-agent flows (login, leads, listings, matches, …)
 │   ├── scenarios/                # multi-actor flows (lead_property_match.yaml)
 │   └── context/                  # DROP HERE: PRDs, release notes, Figma links, specs
 ├── orchestrator/run.py           # matrix expansion + plan (dry-run works today)
@@ -90,6 +93,6 @@ Or in Claude Code from the folder: `claude` -> "run QA for huspy, release covera
 
 ## Roadmap
 - **Phase 1 (now):** structure, profile, matrix, personas, PO + tester roles, first scenario. ✅
-- **Phase 2:** wire PO agent + tester agents (Claude Agent SDK + Playwright MCP + Appium); first live web smoke on one market.
+- **Phase 2:** live runner: PO charter → persona testers (headless Claude Code + Playwright MCP / mobile MCP) → 2-actor scenario → PO triage report. ✅ (web), Android once the emulator has the app.
 - **Phase 3:** multi-actor scenario runner (shared state, sync barriers, cross-surface), mobile cells, tracker filing.
 - **Phase 4:** schedules (launchd/GitHub Actions + new-build polling), dashboards, per-client billing.

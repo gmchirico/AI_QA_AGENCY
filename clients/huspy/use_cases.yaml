@@ -1,0 +1,191 @@
+# Single-agent use case library for Huspy / Wiyana.
+# The PO agent picks use cases per run; each tester gets 1-3 use cases + its persona.
+# Steps are intent-level (what an agent wants to do), not click scripts: the tester agent
+# finds its own way through the UI, which is exactly what surfaces usability problems.
+#
+# priority: P0 = must pass for GO, P1 = core, P2 = secondary
+# writes: true = creates/changes data (skipped when environment.allow_writes is false)
+# NOTE: flows are inferred from public sources (store listing, marketing). Correct them
+# once Huspy shares PRDs / release notes (drop in context/).
+
+use_cases:
+  - id: UC01_login_otp
+    title: "Log in with phone/email + OTP, stay logged in, log out"
+    priority: P0
+    writes: false
+    personas: [busy_agent, newbie_agent, edge_case_breaker, accessibility_user]
+    steps:
+      - "Open the app/site fresh (no session)"
+      - "Log in with the given account; enter the OTP when asked"
+      - "Kill/reload the app: you should still be logged in"
+      - "Log out from profile/settings"
+    expected:
+      - "OTP arrives or test OTP accepted; wrong OTP shows a clear error"
+      - "Session survives restart; logout clears it"
+    breakers: ["wrong OTP 3x", "expired OTP", "phone number with spaces/+prefix variants", "back button during OTP"]
+
+  - id: UC02_onboarding_first_run
+    title: "First-run onboarding / profile completion"
+    priority: P1
+    writes: true
+    personas: [newbie_agent, designer, linguist, arabic_rtl_agent]
+    steps:
+      - "Log in with a fresh account (or reset onboarding if possible)"
+      - "Go through any onboarding, permissions prompts and profile completion"
+      - "Reach the home screen and figure out what to do first"
+    expected:
+      - "Every step explains why; permissions asked in context; skippable where optional"
+
+  - id: UC03_home_navigation
+    title: "Home screen + main navigation tour"
+    priority: P1
+    writes: false
+    personas: [designer, newbie_agent, linguist, arabic_rtl_agent, performance_watcher]
+    steps:
+      - "Visit every tab/section of the main navigation"
+      - "Open one item in each list, then go back"
+    expected:
+      - "No dead ends, loading < 3s, consistent headers/back behaviour, no untranslated strings"
+
+  - id: UC04_create_buyer_lead
+    title: "Create a buyer lead (client with requirements)"
+    priority: P0
+    writes: true
+    personas: [busy_agent, newbie_agent, edge_case_breaker, field_agent_bad_network]
+    steps:
+      - "Create a new client/lead named QA-AGENCY-{runId}-{persona}-L"
+      - "Set: buying, budget {budget}, area {area}, {beds} beds, apartment, phone {phone_prefix} 500 000 000"
+      - "Save, then find it again via list and search"
+    expected:
+      - "Lead saved once (no duplicates on double tap), all fields persisted, currency/phone formatted per market"
+    breakers: ["negative budget", "budget 999999999999", "emoji/Arabic in name", "save while offline", "leave mid-form and come back"]
+
+  - id: UC05_edit_delete_lead
+    title: "Edit, change status, add note/reminder, delete a lead"
+    priority: P1
+    writes: true
+    personas: [busy_agent, edge_case_breaker]
+    steps:
+      - "Open the QA lead, change budget and status, add a note and a follow-up reminder"
+      - "Delete the lead (cleanup)"
+    expected:
+      - "Changes persist after reload; reminder appears; delete asks confirmation and removes it everywhere"
+
+  - id: UC06_create_property_listing
+    title: "Add a property listing with photos"
+    priority: P0
+    writes: true
+    personas: [busy_agent, field_agent_bad_network, newbie_agent, edge_case_breaker]
+    steps:
+      - "Add property QA-AGENCY-{runId}-{persona}-P in {area}, {beds} beds, apartment, for sale, price within {budget}"
+      - "Attach 3 photos (use placeholder images available on the device/browser)"
+      - "Publish/save and open its detail page"
+    expected:
+      - "Photos upload with progress, listing visible in my properties, price/area formatted per market"
+    breakers: ["upload while network drops", "20 photos", "0 photos", "price 0", "address in Arabic on a non-RTL market"]
+
+  - id: UC07_search_filters
+    title: "Search and filter properties / opportunities"
+    priority: P1
+    writes: false
+    personas: [busy_agent, performance_watcher, linguist]
+    steps:
+      - "Search by area, then filter by price range, beds, type"
+      - "Sort, paginate/scroll, clear filters"
+    expected:
+      - "Results respect filters, counts match, no stale results after clearing, fast (<2s)"
+
+  - id: UC08_matches_opportunities
+    title: "View matches / buyer opportunities for own leads and properties"
+    priority: P0
+    writes: false
+    personas: [busy_agent, privacy_auditor, team_lead]
+    steps:
+      - "Open matches/opportunities for an existing lead and an existing property"
+      - "Open a match detail"
+    expected:
+      - "Matches make sense vs requirements; other agents' client PII not exposed beyond policy"
+    see_also: scenarios/lead_property_match.yaml
+
+  - id: UC09_collaboration
+    title: "Collaborate with another agent (request / accept / terms)"
+    priority: P1
+    writes: true
+    personas: [busy_agent, privacy_auditor]
+    steps:
+      - "From a match or partner network, send a collaboration request"
+      - "Check what the other side sees (multi-actor version: scenarios/)"
+    expected:
+      - "Clear split/terms, both sides notified, can cancel"
+
+  - id: UC10_share_listing
+    title: "Share a listing to a client (WhatsApp / link / PDF)"
+    priority: P1
+    writes: false
+    personas: [busy_agent, designer, linguist]
+    steps:
+      - "Open a listing and share it; open the shared link in a fresh browser (logged out)"
+    expected:
+      - "Shared page renders, branded correctly (Huspy vs Wiyana), no agent-private data, correct language"
+
+  - id: UC11_mortgage_referral
+    title: "Refer a client for a mortgage and track status"
+    priority: P1
+    writes: true
+    personas: [mortgage_crossseller, newbie_agent]
+    steps:
+      - "From the QA lead, start a mortgage referral / pre-approval"
+      - "Fill required fields and submit; find its status afterwards"
+    expected:
+      - "Market-specific rules (e.g. UAE residency, ES/IT LTV), commission shown clearly, status trackable"
+    caution: "May trigger real ops follow-up. Only on staging, or skip final submit on production."
+
+  - id: UC12_notifications_chat
+    title: "Notifications and in-app messaging"
+    priority: P2
+    writes: false
+    personas: [busy_agent, privacy_auditor]
+    steps:
+      - "Open notification centre; tap a notification; open any chat/inbox"
+    expected:
+      - "Deep links land on the right screen; notification text has no PII beyond need"
+
+  - id: UC13_profile_settings_language
+    title: "Profile, settings and language switch"
+    priority: P0
+    writes: false
+    personas: [linguist, arabic_rtl_agent, designer, accessibility_user]
+    steps:
+      - "Open profile/settings, switch language to each supported locale, revisit home + a lead + a property"
+      - "On Arabic: check full RTL mirroring"
+    expected:
+      - "Whole UI switches (no mixed languages), RTL mirrored, numbers/dates/currency formatted per locale"
+
+  - id: UC14_team_pipeline
+    title: "Team lead: team pipeline, assign a lead, permissions"
+    priority: P1
+    writes: true
+    personas: [team_lead, privacy_auditor]
+    account: team_lead
+    steps:
+      - "View team pipeline/dashboard; assign the QA lead to agent_2; check agent_2 can see it and agent_3 cannot"
+    expected:
+      - "Visibility follows roles; numbers in dashboard add up"
+
+  - id: UC15_resilience
+    title: "Offline, background/resume, session expiry, update"
+    priority: P1
+    writes: false
+    personas: [field_agent_bad_network, migrating_agent, edge_case_breaker]
+    steps:
+      - "Go offline mid-navigation, come back online"
+      - "Background the app 2 min and resume (mobile) / leave tab idle and return (web)"
+      - "Open a deep link while logged out"
+    expected:
+      - "Clear offline state, no crash, no lost form data, redirected to the target after login"
+
+# Default use cases per coverage level (the PO agent may add more based on release notes)
+coverage_defaults:
+  smoke:   [UC01_login_otp, UC03_home_navigation, UC04_create_buyer_lead, UC06_create_property_listing, UC13_profile_settings_language]
+  release: all_P0_P1
+  deep:    all
