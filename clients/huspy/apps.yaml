@@ -28,7 +28,7 @@ surfaces:
     browsers: [chromium, webkit]          # webkit ~ Safari
     viewports: [desktop_1440, mobile_390]
     base_urls:                            # TODO from client
-      huspy: { ae: "", es: "", it: "" }
+      huspy: { ae: "https://advisors.staging.huspy.net/", es: "", it: "" }   # ae URL to be confirmed by Huspy
       wiyana: { sa: "" }
   android:
     enabled: false                        # true once the emulator has the app installed

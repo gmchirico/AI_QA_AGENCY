@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 CLIENT="${1:-huspy}"; shift || true
-export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.npm-global/bin:$PATH"
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/.npm-global/bin:$PATH"
 [ -f .venv/bin/activate ] && source .venv/bin/activate
 git pull --ff-only -q || echo "git pull skipped"
 # Boot the Android emulator if android is enabled and nothing is running
