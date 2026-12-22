@@ -4,3 +4,4 @@ Appium-Python-Client>=4
 claude-agent-sdk
 python-dotenv
 requests
+openpyxl>=3.1

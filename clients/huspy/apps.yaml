@@ -45,6 +45,16 @@ surfaces:
 
 # Cost control: not every persona runs on every cell.
 coverage_policy:
-  smoke: { personas: [busy_agent], cells: all }
+  smoke: { personas: [busy_agent], cells: all }     # plus written cases, see `cases` below
   release: { personas: all, cells: "primary_locale_per_market x all_surfaces" }
   deep:   { personas: all, cells: all }
+
+# Written cases from the client's H3 Test Repository (clients/huspy/cases, see its README).
+cases:
+  states: [STAG READY, PROD READY]     # the sheet's own rule: nothing else may be tested
+  available_needs: [second_agent]      # add mobile, ops_user, portal_publish, ... once we can cover them
+  per_job: 6
+  coverage:                            # max_cases is per market and surface; 0 = no limit
+    smoke:   { priorities: [P0], max_cases: 18 }
+    release: { priorities: [P0, P1], max_cases: 0 }
+    deep:    { priorities: [P0, P1, P2], max_cases: 0 }

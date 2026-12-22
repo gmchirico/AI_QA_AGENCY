@@ -5,8 +5,9 @@
 #
 # priority: P0 = must pass for GO, P1 = core, P2 = secondary
 # writes: true = creates/changes data (skipped when environment.allow_writes is false)
-# NOTE: flows are inferred from public sources (store listing, marketing). Correct them
-# once Huspy shares PRDs / release notes (drop in context/).
+# Functional checks now come from the client's written cases (cases/). These use cases stay for what
+# those do not cover: login, first run, look and feel, language/RTL, accessibility, bad network, privacy.
+# Huspy 3 wording: a "lead" is a client with a Buy, Rent, Sell or Lease opportunity.
 
 use_cases:
   - id: UC01_login_otp
@@ -48,12 +49,12 @@ use_cases:
       - "No dead ends, loading < 3s, consistent headers/back behaviour, no untranslated strings"
 
   - id: UC04_create_buyer_lead
-    title: "Create a buyer lead (client with requirements)"
+    title: "Create a client with a Buy opportunity and preferences"
     priority: P0
     writes: true
     personas: [busy_agent, newbie_agent, edge_case_breaker, field_agent_bad_network]
     steps:
-      - "Create a new client/lead named QA-AGENCY-{runId}-{persona}-L"
+      - "Create a new client with a Buy opportunity, named QA-AGENCY-{runId}-{persona}-L"
       - "Set: buying, budget {budget}, area {area}, {beds} beds, apartment, phone {phone_prefix} 500 000 000"
       - "Save, then find it again via list and search"
     expected:
@@ -61,15 +62,15 @@ use_cases:
     breakers: ["negative budget", "budget 999999999999", "emoji/Arabic in name", "save while offline", "leave mid-form and come back"]
 
   - id: UC05_edit_delete_lead
-    title: "Edit, change status, add note/reminder, delete a lead"
+    title: "Edit, add note/task, close an opportunity, delete the client"
     priority: P1
     writes: true
     personas: [busy_agent, edge_case_breaker]
     steps:
-      - "Open the QA lead, change budget and status, add a note and a follow-up reminder"
-      - "Delete the lead (cleanup)"
+      - "Open the QA opportunity, change its preferences, add a note and a follow-up task, then close it"
+      - "Delete the QA client (cleanup)"
     expected:
-      - "Changes persist after reload; reminder appears; delete asks confirmation and removes it everywhere"
+      - "Changes persist after reload; task appears in My schedule; delete asks confirmation and removes it everywhere"
 
   - id: UC06_create_property_listing
     title: "Add a property listing with photos"
@@ -186,6 +187,6 @@ use_cases:
 
 # Default use cases per coverage level (the PO agent may add more based on release notes)
 coverage_defaults:
-  smoke:   [UC01_login_otp, UC03_home_navigation, UC04_create_buyer_lead, UC06_create_property_listing, UC13_profile_settings_language]
+  smoke:   [UC01_login_otp]     # the rest of the smoke run is written cases (apps.yaml -> cases)
   release: all_P0_P1
   deep:    all

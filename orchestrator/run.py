@@ -5,13 +5,15 @@ Plan only:
 Live (tonight's first run: web, one market):
   python orchestrator/run.py --client huspy --coverage smoke --surfaces web --markets ae
 Feature deep dive:
-  python orchestrator/run.py --client huspy --target feature:matching --coverage deep
+  python orchestrator/run.py --client huspy --target feature:match --coverage deep
+One or more written cases:
+  python orchestrator/run.py --client huspy --cases OPP-c18d5d GRO-c944ce --markets ae
 
 Flow: load config -> expand matrix -> PO agent writes charter.md -> tester agents (one headless
 Claude Code process per job, driving the app via Playwright MCP / mobile MCP) -> multi-actor
 scenarios -> PO triage -> report.md + issues.json in runs/<client>/<runId>/.
 """
-import argparse, concurrent.futures as cf, datetime, itertools, json, os, pathlib, shutil, subprocess, sys
+import argparse, collections, concurrent.futures as cf, csv, datetime, itertools, json, os, pathlib, shutil, subprocess, sys
 import yaml
 
 try:
@@ -27,6 +29,8 @@ def load(client):
     c = ROOT / "clients" / client
     acc = c / "accounts.yaml"
     uc = c / "use_cases.yaml"
+    qs = c / "cases" / "open_questions.yaml"
+    hist = ROOT / "runs" / client / "case_history.json"
     return {
         "dir": c,
         "apps": yaml.safe_load((c / "apps.yaml").read_text()),
@@ -34,6 +38,10 @@ def load(client):
         "schedules": yaml.safe_load((c / "schedules.yaml").read_text()),
         "scenarios": [yaml.safe_load(p.read_text()) for p in sorted((c / "scenarios").glob("*.yaml"))],
         "use_cases": yaml.safe_load(uc.read_text()) if uc.exists() else {"use_cases": [], "coverage_defaults": {}},
+        "cases": [x for p in sorted((c / "cases").glob("*.cases.yaml"))
+                  for x in yaml.load(p.read_text(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))["cases"]],
+        "open_questions": yaml.safe_load(qs.read_text())["questions"] if qs.exists() else [],
+        "case_history": json.loads(hist.read_text()) if hist.exists() else {},
         "accounts": yaml.safe_load(acc.read_text()) if acc.exists() else {},
     }
 
@@ -73,7 +81,7 @@ def pick_personas(cfg, coverage, f):
         return f.personas
     pol = cfg["apps"].get("coverage_policy", {}).get(coverage, {})
     p = pol.get("personas", "all")
-    return list(cfg["personas"]) if p == "all" else p
+    return [n for n, d in cfg["personas"].items() if not d.get("cases_only")] if p == "all" else p
 
 
 def pick_use_cases(cfg, coverage, target):
@@ -93,13 +101,101 @@ def pick_use_cases(cfg, coverage, target):
     return ucs
 
 
+# ---------------------------------------------------------------- written cases (clients/<client>/cases)
+def case_policy(cfg, coverage):
+    c = cfg["apps"].get("cases", {})
+    return {"states": c.get("states", []), "available": set(c.get("available_needs", [])),
+            "per_job": c.get("per_job", 6), **c.get("coverage", {}).get(coverage, {})}
+
+
+def case_blocked_by(cfg, case, cell, pol):
+    """Why a case cannot run in this cell, or None."""
+    if case["state"] not in pol["states"]:
+        return f"state {case['state']}"
+    missing = [n for n in case.get("needs", []) if n not in pol["available"]]
+    if missing:
+        return "needs " + ", ".join(missing)
+    if "second_agent" in case.get("needs", []) and cell["surface"] != "web":
+        return "needs a second device"
+    if case["writes"] and not cfg["apps"].get("environment", {}).get("allow_writes", False):
+        return "writes not allowed"
+    return None
+
+
+def pick_cases(cfg, coverage, target, cell, f):
+    """Cases to run in this cell, most useful first, plus a count of what was left out and why."""
+    pol = case_policy(cfg, coverage)
+    left_out = collections.Counter()
+    picked = []
+    only = set(f.cases or [])
+    feat = target.split(":", 1)[1].lower() if target.startswith("feature:") else None
+    for c in cfg["cases"]:
+        if cell["market"] not in c["markets"] or cell["surface"] not in c["surfaces"]:
+            continue
+        if only and c["id"] not in only:
+            continue
+        if feat and feat not in c["area"].lower():
+            continue
+        if not only and c["priority"] not in pol.get("priorities", ["P0", "P1", "P2"]):
+            left_out[f"priority {c['priority']}"] += 1
+            continue
+        why = case_blocked_by(cfg, c, cell, pol)
+        if why:
+            left_out[why] += 1
+            continue
+        picked.append(c)
+
+    def rank(c):
+        h = cfg["case_history"].get(f"{c['id']}|{cell['market']}|{cell['surface']}")
+        human_fail = "fail" in (c.get("human_results") or {}).values()
+        # re-check our own failures, then never-run cases (known human failures first), then the oldest
+        group = 0 if h and h["status"] == "fail" else 1 if not h else 2
+        return (group, h["run_id"] if h else "", c["priority"], not human_fail)
+    picked.sort(key=rank)
+    limit = 0 if only else f.max_cases or pol.get("max_cases", 0)
+    if limit and len(picked) > limit:
+        left_out["waiting for a later run"] += len(picked) - limit
+        # our own open failures may take a third of the run, so new cases keep moving
+        fails = [c for c in picked if rank(c)[0] == 0]
+        keep = fails[:max(1, limit // 3)]
+        rest = [c for c in picked if rank(c)[0] != 0]
+        picked = (keep + rest + fails[len(keep):])[:limit]
+    return picked, left_out
+
+
+def case_jobs(cfg, cell, cases, per_job):
+    """Group by area so one tester stays in one part of the app; two-agent cases get their own jobs."""
+    groups = collections.defaultdict(list)
+    for c in cases:
+        groups["second_agent" in c.get("needs", [])].append(c)
+    jobs = []
+    for pair, group in sorted(groups.items()):
+        group.sort(key=lambda c: c["area"])
+        for i in range(0, len(group), per_job):
+            chunk = group[i:i + per_job]
+            kind = "pair" if pair else "cases"
+            job = {"id": f"{cell['brand']}-{cell['market']}-{cell['surface']}-{cell['locale']}-{kind}-{i // per_job}",
+                   "cell": cell, "persona": "case_tester", "use_cases": [], "cases": [c["id"] for c in chunk]}
+            if pair:
+                job["actors"] = ["agent_a", "agent_b"]
+            jobs.append(job)
+    return jobs
+
+
 def plan(cfg, coverage, target, f):
     cells = expand_cells(cfg["apps"], coverage, f)
     personas = pick_personas(cfg, coverage, f)
     ucs = pick_use_cases(cfg, coverage, target)
+    if f.cases:
+        ucs, personas = [], []
+        unknown = set(f.cases) - {c["id"] for c in cfg["cases"]}
+        if unknown:
+            sys.exit(f"Unknown case ids: {', '.join(sorted(unknown))}")
     jobs = []
     for c in cells:
         for p in personas:
+            if p == "case_tester":
+                continue
             if p == "arabic_rtl_agent" and not c["rtl"]:
                 continue
             mine = [u["id"] for u in ucs if p in u.get("personas", [])] or [u["id"] for u in ucs[:2]]
@@ -109,13 +205,25 @@ def plan(cfg, coverage, target, f):
             for i in range(0, len(mine), 3):
                 jobs.append({"id": f"{c['brand']}-{c['market']}-{c['surface']}-{c['locale']}-{p}-{i//3}",
                              "cell": c, "persona": p, "use_cases": mine[i:i + 3]})
-    scenarios = [s["id"] for s in cfg["scenarios"]
+    left_out = {}
+    if not f.no_cases and (not f.personas or "case_tester" in f.personas):
+        seen = set()
+        for c in cells:
+            key = (c["brand"], c["market"], c["surface"])
+            if key in seen:  # cases run once per market and surface, in its first language
+                continue
+            seen.add(key)
+            picked, why = pick_cases(cfg, coverage, target, c, f)
+            if picked or why:
+                left_out["-".join(key)] = dict(why)
+            jobs += case_jobs(cfg, c, picked, case_policy(cfg, coverage)["per_job"])
+    scenarios = [] if f.cases else [s["id"] for s in cfg["scenarios"]
                  if target in ("project", None) or target.split(":")[-1] in s["id"]
                  or target.startswith("release")]
     if f.max_jobs:
         jobs = jobs[:f.max_jobs]
     return {"cells": len(cells), "cells_ready": sum(c["ready"] for c in cells), "jobs": jobs,
-            "scenarios": scenarios, "use_cases": [u["id"] for u in ucs]}
+            "scenarios": scenarios, "use_cases": [u["id"] for u in ucs], "cases_left_out": left_out}
 
 
 # ---------------------------------------------------------------- credentials
@@ -230,6 +338,54 @@ Switch the app/site language to `{job['cell']['locale']}` first if it is not alr
 """
 
 
+def case_prompt(cfg, job, run_id, market_data):
+    cell, m = job["cell"], job["cell"]["market"]
+    actors = job.get("actors")
+    cases = [c for c in cfg["cases"] if c["id"] in job["cases"]]
+    areas = {c["area"] for c in cases}
+    if actors:
+        login = "You control two agents, each in its own browser:\n" + "\n".join(
+            f"- {a}: tools prefixed `mcp__app_{a}__`. Login: {acc['user']}  password/PIN: {acc['password'] or '(none, OTP only)'}"
+            for a, acc in ((a, resolve_account(cfg, m, f"agent_{i}")) for i, a in enumerate(actors, 1)))
+    else:
+        acc = resolve_account(cfg, m, "agent_1")
+        login = f"Login: {acc['user']}  password/PIN: {acc['password'] or '(none, OTP only)'}"
+    fields = ("id", "area", "priority", "given", "when", "then", "stop_before_submit", "assumed", "human_results")
+    text = yaml.safe_dump([{k: c[k] for k in fields if k in c} for c in cases], allow_unicode=True, sort_keys=False)
+    qs = [q for q in cfg["open_questions"]
+          if any(w[:5].lower() in a.lower() for a in areas for w in q["area"].split() if len(w) > 3) or q["area"] == "All"]
+    return f"""You are a tester agent in an AI QA agency. Follow these role rules:
+{(ROOT / 'agency/roles/tester_agent.md').read_text()}
+
+## Your persona
+{yaml.safe_dump({'case_tester': cfg['personas']['case_tester']}, allow_unicode=True, sort_keys=False)}
+## Your cell
+brand={cell['brand']} market={m} surface={cell['surface']} locale={cell['locale']} rtl={cell['rtl']}
+Environment: {cfg['apps'].get('environment', {}).get('name', 'staging')}  allow_writes={cfg['apps'].get('environment', {}).get('allow_writes', False)}
+{app_target(cfg, cell)}
+Switch the app/site language to `{cell['locale']}` first if it is not already.
+{login}
+OTP: {otp(cfg) or '(none configured)'}
+
+## Written cases to verify
+These come from the client's own test repository. Follow "Written cases" in your role rules.
+{text}
+## Open questions the client has not answered yet
+{yaml.safe_dump(qs, allow_unicode=True, sort_keys=False) if qs else '(none for these areas)'}
+
+## Rules
+- Test data: {yaml.safe_dump(market_data.get(m, {}), allow_unicode=True, default_flow_style=True).strip()}, phone prefix {cfg['apps']['markets'][m].get('phone_prefix', '')}
+- Only create data whose name starts with QA-AGENCY-{run_id}. Only change, transfer or delete records you created. Clean up at the end.
+- Never contact real clients or staff. For Call, WhatsApp, Email and share options, check the option and the prefilled text, then go back without sending.
+- Time box: about {job.get('minutes', 20)} minutes. Record a result for every case, even if it is `not_run`.
+
+## Output (mandatory)
+- `case_results.jsonl`: one line per case, {{"id","status":"pass|fail|blocked|not_available|question|not_run","actual","evidence":[]}}.
+- `findings.jsonl`: one line per failed case (finding schema above, plus "case_id").
+- `summary.md`: a table of case, status and one-line reason, then what blocked you.
+"""
+
+
 def scenario_prompt(cfg, scen, cell, run_id):
     m = cell["market"]
     data = scen.get("data_by_market", {}).get(m, {})
@@ -288,11 +444,11 @@ def claude(args, prompt, cwd, minutes, log):
 def run_job(args, cfg, job, run_dir, run_id, secrets, market_data, log):
     d = run_dir / "jobs" / job["id"]
     (d / "evidence").mkdir(parents=True, exist_ok=True)
-    (d / "mcp.json").write_text(json.dumps(mcp_config(job["cell"]["surface"], d / "evidence", secrets, job["cell"]), indent=2))
+    (d / "mcp.json").write_text(json.dumps(mcp_config(job["cell"]["surface"], d / "evidence", secrets, job["cell"], actors=job.get("actors")), indent=2))
     job["minutes"] = args.minutes_per_job
-    prompt = tester_prompt(cfg, job, run_id, market_data)
+    prompt = (case_prompt if job.get("cases") else tester_prompt)(cfg, job, run_id, market_data)
     (d / "prompt.md").write_text(prompt)
-    log(f"  start {job['id']}  use_cases={job['use_cases']}")
+    log(f"  start {job['id']}  {job.get('cases') or job['use_cases']}")
     return claude(args, prompt, d, args.minutes_per_job, log)
 
 
@@ -325,15 +481,56 @@ Client profile:
 Release context (may be empty):
 {ctx or '(none provided yet)'}
 Planned jobs (already dispatched automatically, do NOT change them):
-{json.dumps([{k: j[k] for k in ('id', 'persona', 'use_cases')} for j in p['jobs']], indent=1)}
+{json.dumps([{k: j[k] for k in ('id', 'persona', 'use_cases', 'cases') if j.get(k)} for j in p['jobs']], indent=1)}
+Written cases left out of this run, by reason: {json.dumps(p['cases_left_out'])}
+Unanswered client questions: {len([q for q in cfg['open_questions'] if not q.get('answer')])} (clients/{cfg['apps']['client']}/cases/open_questions.yaml)
 Scenarios: {p['scenarios']}
 
 Write `charter.md` in the working directory: steps 1-3 of your role (change summary, risk map, why these
 jobs), plus a list of coverage gaps (what this run does NOT cover and what we need from the client to cover it)."""
 
 
+def collect_case_results(cfg, client, run_dir, run_id, jobs, log):
+    """Merge every job's case_results.jsonl into case_results.csv and the history that drives rotation."""
+    lib = {c["id"]: c for c in cfg["cases"]}
+    rows = []
+    for j in jobs:
+        if not j.get("cases"):
+            continue
+        got = {}
+        f = run_dir / "jobs" / j["id"] / "case_results.jsonl"
+        for line in f.read_text(errors="ignore").splitlines() if f.exists() else []:
+            try:
+                r = json.loads(line)
+                got[r["id"]] = r
+            except (ValueError, KeyError, TypeError):
+                log(f"  unreadable case result in {j['id']}")
+        for cid in j["cases"]:
+            r = got.get(cid, {"status": "not_run", "actual": "no result recorded"})
+            c, cell = lib[cid], j["cell"]
+            human = c.get("human_results", {})
+            rows.append({"case": cid, "sheet": c["sheet"], "area": c["area"], "priority": c["priority"],
+                         "market": cell["market"], "surface": cell["surface"], "status": r.get("status", "not_run"),
+                         "human_po": human.get("po", ""), "human_others": human.get("others", ""),
+                         "given": c["given"], "when": c["when"], "actual": r.get("actual", "")})
+    if not rows:
+        return
+    with open(run_dir / "case_results.csv", "w", newline="", encoding="utf-8-sig") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+    hist = cfg["case_history"]
+    for r in rows:
+        if r["status"] != "not_run":  # never started: stays first in line for the next run
+            hist[f"{r['case']}|{r['market']}|{r['surface']}"] = {"status": r["status"], "run_id": run_id}
+    (ROOT / "runs" / client / "case_history.json").write_text(json.dumps(hist, indent=1))
+    log(f"cases: {dict(collections.Counter(r['status'] for r in rows))} -> {run_dir / 'case_results.csv'}")
+
+
 def triage_prompt(cfg, run_dir, run_id):
     parts = []
+    if (run_dir / "case_results.csv").exists():
+        parts.append("## written cases (case_results.csv)\n" + (run_dir / "case_results.csv").read_text(encoding="utf-8-sig"))
     for f in sorted(run_dir.glob("**/findings.jsonl")):
         parts.append(f"## {f.parent.name}\n{f.read_text(errors='ignore')}")
     for f in sorted(run_dir.glob("**/summary.md")):
@@ -344,8 +541,12 @@ Do steps 5 and 7 of your role for run {run_id} (client {cfg['apps']['client']}).
 
 {chr(10).join(parts) or '(no findings files were produced; say so and diagnose from what is missing)'}
 
+For written cases: a `fail` whose human_po or human_others is already `fail` is known to the client, so list it as
+"known, still failing". A `fail` the client's testers passed is new: put it first. `question` results go in their own
+section for the product owner, never in the issue list. Quote case ids and sheet rows.
+
 Write two files in the working directory:
-1. `issues.json`: deduplicated confirmed issues [{{"title","severity","type","cells":[...],"personas":[...],"steps","expected","actual","evidence":[relative paths],"status":"confirmed|unconfirmed"}}].
+1. `issues.json`: deduplicated confirmed issues [{{"title","severity","type","cells":[...],"personas":[...],"steps","expected","actual","evidence":[relative paths],"case_ids":[...],"status":"confirmed|unconfirmed"}}].
 2. `report.md`: readiness per market (GO / GO with known issues / NO-GO), top 5 risks, issue table by severity,
    coverage achieved vs planned, what was not tested and why, and next actions. Keep it skimmable for a client."""
 
@@ -362,6 +563,9 @@ def main():
     ap.add_argument("--minutes-per-job", type=int, default=20)
     ap.add_argument("--budget-per-job", type=float, default=3.0, help="USD cap per Claude process")
     ap.add_argument("--parallel", type=int, default=0, help="override budget.max_parallel_cells")
+    ap.add_argument("--cases", nargs="*", help="run only these written case ids")
+    ap.add_argument("--max-cases", type=int, default=0, help="override cases.coverage.<level>.max_cases per cell")
+    ap.add_argument("--no-cases", action="store_true")
     ap.add_argument("--no-scenarios", action="store_true")
     ap.add_argument("--model", default="")
     ap.add_argument("--claude-bin", default=os.environ.get("CLAUDE_BIN", "claude"))
@@ -386,6 +590,10 @@ def main():
     skipped = [j["id"] for j in p["jobs"] if not j["cell"]["ready"]]
     log(f"run {run_id}: {p['cells']} cells ({p['cells_ready']} ready), {len(p['jobs'])} jobs "
         f"({len(ready)} runnable), use cases {p['use_cases']}, scenarios {p['scenarios']}")
+    for cell, why in p["cases_left_out"].items():
+        n = sum(len(j.get("cases", [])) for j in ready if j["id"].startswith(cell + "-"))
+        if n:
+            log(f"  {cell}: {n} written cases; left out: {why}")
     if skipped:
         log(f"  not runnable (missing URL / app id / disabled surface): {len(skipped)} jobs")
     if a.dry_run:
@@ -394,6 +602,15 @@ def main():
         sys.exit(f"`{a.claude_bin}` not found. Install Claude Code: npm i -g @anthropic-ai/claude-code")
     if not ready:
         sys.exit("Nothing runnable: fill surfaces.web.base_urls / app_ids in apps.yaml (and enabled: true).")
+
+    # written cases all start from a logged-in agent: without logins they would only burn budget
+    def has_login(j):
+        slots = ["agent_1", "agent_2"] if j.get("actors") else ["agent_1"]
+        return all((resolve_account(cfg, j["cell"]["market"], s) or {}).get("user") for s in slots)
+    no_login = [j for j in ready if j.get("cases") and not has_login(j)]
+    if no_login:
+        log(f"  skipped {len(no_login)} written-case jobs: logins missing in .env")
+        ready = [j for j in ready if j not in no_login]
 
     secrets = run_dir / "secrets.env"
     write_secrets(cfg, secrets)
@@ -410,6 +627,8 @@ def main():
             for j in mobile:
                 run_job(a, cfg, j, run_dir, run_id, secrets, market_data, log)
             cf.wait(futs)
+
+        collect_case_results(cfg, a.client, run_dir, run_id, ready, log)
 
         if not a.no_scenarios:
             done = set()

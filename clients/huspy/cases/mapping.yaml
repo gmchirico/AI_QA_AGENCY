@@ -1,0 +1,44 @@
+# How scripts/import_cases.py turns the H3 Test Repository workbook into case files.
+# Edit the rules here, never the generated *.cases.yaml files, then re-run the import.
+tabs:                       # workbook tab prefix -> team file + id prefix
+  "Opportunities":  { team: opportunities, prefix: OPP }
+  "Growth":         { team: growth, prefix: GRO, separate_web_rows: true }   # has its own "Web App" copy of each row
+  "Properties":     { team: properties, prefix: PRO }
+  "Prop Lifecycle": { team: prop_lifecycle, prefix: LIF }
+  "Portals":        { team: portals, prefix: POR }
+
+# What a case needs beyond one logged-in agent. Regex, case-insensitive, on GIVEN + WHEN
+# (+ THEN when in: all). The runner only picks a case when every need is available (apps.yaml -> cases).
+needs:
+  - need: second_agent      # two logins, two browsers
+    match: "another agent|other agent|two agents|agents? b\\b|seller('s)? agent|buyer('s)? agent|new agent gets|to another|someone|mention|offer received"
+  - need: mobile            # native only: microphone, push, phone contacts, gestures
+    match: "\\bmic\\b|microphone|recording|dictating|no speech|record and tap|push (arrives|alerts on)|taps? the push|lock screen|allow, pick a contact|contacts prompt|pull down"
+  - need: real_call         # a real phone call or a recorded AI call
+    match: "place the call|ai (notes?|call)|note is (generating|ready)|contact sheet open|number (not |already )?verified|verification call|call (screen|in progress|with the client|connects)|client does not answer|tap call, return|called the client|two opportunities, agent linked"
+  - need: ops_user          # Huspy ops acting in Karvel
+    teams: [properties, portals, prop_lifecycle, growth]
+    match: "\\bops\\b|karvel|rejected publication|publication request|(property|changes) in review|request in review|property rejected|review open|photo shoot"
+  - need: portal_publish    # could reach real listing portals; off until Huspy confirms staging is not connected
+    teams: [properties, portals, prop_lifecycle]
+    match: "publish(es)? on portals|taps publish\\b(?! internally)|publish button|submits|to published|apply changes to listing portals|modal is displayed"
+  - need: esignature
+    match: "docusign|e-sign|signs (it|the)|then signs|owner signs"
+  - need: external_feed     # an event Huspy's systems must send
+    match: "tracked source|property comes in|portal inquiry"
+  - need: waiting           # hours or days must pass
+    match: "time run out|different times of day|countdown expires|window end|close to the end of its window"
+  - need: account_change    # would change the login of the test account itself
+    match: "edit phone number|edit name, phone or email"
+
+open_question_areas: { "Three-dots BRD": "Opportunity" }   # sheet area -> area names used in the cases
+
+# Published listings: a write on one is also a portal push.
+portal_push_when_given: "(?<!not )(?<!not yet )\\bpublished\\b"
+
+# Reaches real people even on staging: fill in, never send.
+stop_before_submit: "report a problem|share a suggestion"
+
+# WHEN texts that only look (wording that starts like this). Everything else counts as a write (skipped if allow_writes is false).
+read_only: "^(the agent |agent )?(looks?|open|opens|views|scans|compares|clicks to check|swipe|type (part|text with)|searches|search by|filter by|tap (sort|status chip|the search bar|\"view all\"|the bell|the profile tab))\\b"
+read_only_unless: "\\b(save|submit|create|book|confirm|delete|bin|log contact|share feedback|edit|pick|transfer)s?\\b"   # ...and later does one of these

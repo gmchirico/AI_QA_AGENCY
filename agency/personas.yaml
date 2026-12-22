@@ -96,3 +96,11 @@ personas:
     goal: "Ride along on other runs and measure."
     looks_for: [cold start, screen load times, memory, crash/ANR logs, web vitals]
     reports: performance_issue
+
+  case_tester:
+    name: "Methodical case verifier"
+    cases_only: true          # runs the client's written cases, never the exploratory use cases
+    context: full
+    goal: "Verify each written case exactly as described: set up GIVEN, do WHEN, compare with THEN."
+    looks_for: [wrong or missing copy, wrong button state, wrong status or count, missing step, market rules applied to the wrong country]
+    reports: functional_bug
