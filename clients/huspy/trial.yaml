@@ -1,0 +1,12 @@
+# Model trial (scripts/trial.py): cases whose answer is known from Huspy's own testers.
+# Every one runs on UAE web with a single login. The testers mostly used the phone app, so check a
+# disagreement by hand before blaming the model.
+market: ae
+surface: web
+cases:
+  expect_fail: [GRO-86d3c0, GRO-739265, GRO-c5fb9b, GRO-78b86b, GRO-b19fc4, OPP-c3406d, OPP-03c450, OPP-c0703b, PRO-725d9f, PRO-3a1f6c]
+  expect_pass: [OPP-d754cb, OPP-ce9b81, OPP-347910, OPP-c508ab, OPP-c18d5d, OPP-cee6ef, OPP-88a89c, OPP-eb5f73, OPP-f99eea, PRO-4e8de0]
+models:                       # max_usd is the cap per two-case session, at API prices
+  opus:   { id: claude-opus-5-6,   max_usd: 3 }
+  sonnet: { id: claude-sonnet-5-6, max_usd: 2 }
+  haiku:  { id: claude-haiku-5-5,  max_usd: 1 }

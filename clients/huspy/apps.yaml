@@ -53,7 +53,7 @@ coverage_policy:
 cases:
   states: [STAG READY, PROD READY]     # the sheet's own rule: nothing else may be tested
   available_needs: [second_agent]      # add mobile, ops_user, portal_publish, ... once we can cover them
-  per_job: 6
+  per_job: 2                           # cases per Claude session; more makes each case dearer and risks the cost cap
   coverage:                            # max_cases is per market and surface; 0 = no limit
     smoke:   { priorities: [P0], max_cases: 18 }
     release: { priorities: [P0, P1], max_cases: 0 }

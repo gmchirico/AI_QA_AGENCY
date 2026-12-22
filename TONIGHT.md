@@ -66,5 +66,9 @@ The simulator cannot install App Store / TestFlight apps. Ask Huspy for a **simu
 
 ## Cost control
 `--budget-per-job` (default 3 USD), `--minutes-per-job` (20), `--max-jobs`, and
-`schedules.yaml → budget.max_parallel_cells`. Smoke on one market ≈ 1 login job + 3-4 written-case
-jobs (18 cases) + 1 scenario + 2 PO calls. Change `max_cases` in `apps.yaml → cases` to run more or fewer.
+`schedules.yaml → budget.max_parallel_cells`. Smoke on one market ≈ 1 login job + about 9 written-case
+jobs (18 cases, 2 per job) + 1 scenario + 2 PO calls. Change `max_cases` in `apps.yaml → cases` to run more or fewer.
+Every run writes `usage.csv` with the cost, tokens and time of each Claude call.
+
+Two testers never share a login, so the number of `agent_N` logins per market sets how many run at once.
+To go faster, add `agent_3`, `agent_4`, … to `accounts.yaml` and `.env`.
