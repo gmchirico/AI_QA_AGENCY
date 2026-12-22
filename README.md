@@ -19,10 +19,13 @@ qa-agency/
 │   ├── apps.yaml                 # test matrix: brands x markets x surfaces x locales
 │   ├── accounts.example.yaml     # test-account slots -> copy to accounts.yaml
 │   ├── schedules.yaml            # nightly / on-new-build / feature deep dives
-│   ├── use_cases.yaml            # 15 single-agent flows (login, leads, listings, matches, …)
+│   ├── cases/                    # Huspy's own test cases (H3 Test Repository), see its README
+│   ├── use_cases.yaml            # 15 exploratory flows for what the cases don't cover
 │   ├── scenarios/                # multi-actor flows (lead_property_match.yaml)
 │   └── context/                  # DROP HERE: PRDs, release notes, Figma links, specs
 ├── orchestrator/run.py           # matrix expansion + plan (dry-run works today)
+├── scripts/import_cases.py       # client workbook -> clients/<client>/cases/
+├── tests/                        # python -m unittest discover tests
 └── runs/                         # outputs per run (git-ignored)
 ```
 
@@ -84,9 +87,12 @@ cp clients/huspy/accounts.example.yaml clients/huspy/accounts.yaml
 source .venv/bin/activate
 python orchestrator/run.py --client huspy --coverage smoke   --dry-run   # plan only
 python orchestrator/run.py --client huspy --coverage release --dry-run
-python orchestrator/run.py --client huspy --target feature:matching --coverage deep --dry-run
+python orchestrator/run.py --client huspy --target feature:match --coverage deep --dry-run
+python orchestrator/run.py --client huspy --cases OPP-c18d5d --markets ae   # one written case
 ```
 Or in Claude Code from the folder: `claude` -> "run QA for huspy, release coverage".
+
+Written-case results land in `runs/huspy/<runId>/case_results.csv`, one row per case with its sheet tab and row.
 
 ## 5. Add a new client
 `cp -r clients/huspy clients/<new>` -> edit profile, apps.yaml, scenarios, schedules.

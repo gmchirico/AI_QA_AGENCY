@@ -1,4 +1,5 @@
-# Multi-actor: agent A has a buyer lead, agent B lists a matching property -> both get the match.
+# Multi-actor: agent A has a buy opportunity, agent B has a matching property -> both get the match.
+# Expected results follow the "Matches" cases in cases/opportunities.cases.yaml.
 id: lead_property_match
 risk: high
 applies_to: { brands: [huspy, wiyana], markets: all, surfaces: [web, android, ios] }
@@ -10,20 +11,24 @@ state: {}   # filled at runtime: lead_id, property_id
 
 steps:
   - actor: agent_a
-    do: "Create buyer lead QA-AGENCY-{runId}-L1: budget {budget}, area {area}, {beds} beds, apartment, buy"
+    do: "Create client QA-AGENCY-{runId}-L1 with a Buy opportunity and preferences: budget {budget}, area {area}, {beds} beds, apartment"
     save: lead_id
   - actor: agent_b
-    do: "Create property listing QA-AGENCY-{runId}-P1 in {area}, price within budget, {beds} beds, apartment, for sale"
+    do: "Create property listing QA-AGENCY-{runId}-P1 in {area}, price within budget, {beds} beds, apartment, for sale. Take it to the first stage where other agents can see it, without publishing on any listing portal"
     save: property_id
   - sync: both_created
   - actor: agent_a
-    expect: "Within {match_sla} the lead shows property P1 as a match (in-app + notification)"
+    expect: "Within {match_sla} the opportunity shows the card '{N} matches: Review and add them to the Saved properties', P1 is in the carousel, and the notification centre has a match entry"
   - actor: agent_b
-    expect: "Property P1 shows a matching buyer from another agent; agent A's client PII is NOT visible beyond what policy allows"
-  - actor: agent_b
-    do: "Request/accept collaboration on the match"
+    expect: "P1's sell opportunity shows the buyer as a match. Opening it shows an 'Agent: {name}' link instead of the client's phone, and no other contact details of agent A's client"
   - actor: agent_a
-    expect: "Collaboration request received; accepting it shows agreed split/terms"
+    do: "Save P1 from the matches carousel"
+  - actor: agent_a
+    expect: "Toast 'Property saved'; P1 is under saved properties of the opportunity"
+  - actor: agent_b
+    do: "Discard the buyer match, then tap Undo"
+  - actor: agent_b
+    expect: "The match leaves the carousel and comes back after Undo"
   - cleanup: [property_id, lead_id]
 
 data_by_market:
@@ -35,6 +40,6 @@ data_by_market:
 negative_variants:
   - "Property price 20% over budget -> no match"
   - "Same agent owns lead and property -> internal match behaviour per spec"
-  - "Cross-market (lead in es, property in it) -> no match"
-  - "Agent B deletes property -> match disappears for agent A"
+  - "Cross-market (opportunity in es, property in it) -> no match"
+  - "Agent B deletes property -> it leaves the matches of agent A"
 match_sla: "TBD from client (default 5 min)"

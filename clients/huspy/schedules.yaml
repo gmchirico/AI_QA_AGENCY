@@ -3,7 +3,7 @@ schedules:
   - name: nightly-smoke
     cron: "CRON_TZ=Europe/Madrid 0 2 * * *"
     target: { type: project }
-    coverage: smoke
+    coverage: smoke                # login + 18 P0 written cases per market, rotating (apps.yaml -> cases)
 
   - name: new-build-release-test
     trigger: new_build          # poll Play internal track / TestFlight / web deploy hook
@@ -12,7 +12,7 @@ schedules:
 
   - name: matching-deep-dive
     cron: "CRON_TZ=Europe/Madrid 0 9 * * 1"
-    target: { type: feature, feature: matching, scenarios: [lead_property_match] }
+    target: { type: feature, feature: match, scenarios: [lead_property_match] }
     coverage: deep
 
 budget:
