@@ -13,7 +13,7 @@ Flow: load config -> expand matrix -> PO agent writes charter.md -> tester agent
 Claude Code process per job, driving the app via Playwright MCP / mobile MCP) -> multi-actor
 scenarios -> PO triage -> report.md + issues.json in runs/<client>/<runId>/.
 """
-import argparse, collections, concurrent.futures as cf, csv, datetime, itertools, json, os, pathlib, shutil, subprocess, sys
+import argparse, collections, concurrent.futures as cf, csv, datetime, fcntl, itertools, json, os, pathlib, re, shutil, subprocess, sys
 import yaml
 
 try:
@@ -105,7 +105,7 @@ def pick_use_cases(cfg, coverage, target):
 def case_policy(cfg, coverage):
     c = cfg["apps"].get("cases", {})
     return {"states": c.get("states", []), "available": set(c.get("available_needs", [])),
-            "per_job": c.get("per_job", 6), **c.get("coverage", {}).get(coverage, {})}
+            "per_job": c.get("per_job", 2), **c.get("coverage", {}).get(coverage, {})}
 
 
 def case_blocked_by(cfg, case, cell, pol):
@@ -148,8 +148,9 @@ def pick_cases(cfg, coverage, target, cell, f):
     def rank(c):
         h = cfg["case_history"].get(f"{c['id']}|{cell['market']}|{cell['surface']}")
         human_fail = "fail" in (c.get("human_results") or {}).values()
-        # re-check our own failures, then never-run cases (known human failures first), then the oldest
-        group = 0 if h and h["status"] == "fail" else 1 if not h else 2
+        # re-check our own failures, then cases without a verdict (never tried first, known human failures
+        # first), then the oldest verdict. A case that was tried and got no verdict goes behind the untried.
+        group = 0 if h and h["status"] == "fail" else 1 if not h or h["status"] == "not_run" else 2
         return (group, h["run_id"] if h else "", c["priority"], not human_fail)
     picked.sort(key=rank)
     limit = 0 if only else f.max_cases or pol.get("max_cases", 0)
@@ -235,6 +236,29 @@ def resolve_account(cfg, market, slot):
             "user_env": a["user_env"]}
 
 
+def login_pool(cfg, market):
+    """agent_N slots of a market with a login filled in, one per distinct user."""
+    pool, users = [], set()
+    slots = [s for s in cfg["accounts"].get(market) or {} if re.fullmatch(r"agent_\d+", s)]
+    for slot in sorted(slots, key=lambda s: int(s.split("_")[1])):
+        user = resolve_account(cfg, market, slot)["user"]
+        if user and user not in users:
+            users.add(user)
+            pool.append(slot)
+    return pool
+
+
+def account_needs(cfg, job):
+    """(fixed slot or None, how many agent logins). Persona jobs without any login still test the login screen."""
+    if job.get("cases"):
+        return None, len(job.get("actors") or [1])
+    slot = next((u["account"] for u in cfg["use_cases"]["use_cases"]
+                 if u["id"] in job["use_cases"] and u.get("account")), None)
+    if slot:
+        return slot, 0
+    return None, 1 if login_pool(cfg, job["cell"]["market"]) else 0
+
+
 def otp(cfg):
     o = cfg["accounts"].get("otp") or {}
     return os.environ.get(o.get("value_env", ""), "")
@@ -292,14 +316,14 @@ def app_target(cfg, cell):
     app_id = s["app_ids"][cell["brand"]]
     plat = "Android emulator" if cell["surface"] == "android" else "iOS simulator/device"
     return (f"The app `{app_id}` is installed on the {plat}. Use the mobile tools to list devices, "
-            f"pick the first booted one, and launch the app.")
+            f"pick the first booted {'Android' if cell['surface'] == 'android' else 'iOS'} one (never the other "
+            f"platform: another tester may be using it), and launch the app.")
 
 
 def tester_prompt(cfg, job, run_id, market_data):
     persona = cfg["personas"][job["persona"]]
     ucs = [u for u in cfg["use_cases"]["use_cases"] if u["id"] in job["use_cases"]]
-    slot = next((u.get("account") for u in ucs if u.get("account")), "agent_1")
-    acc = resolve_account(cfg, job["cell"]["market"], slot)
+    acc = resolve_account(cfg, job["cell"]["market"], job["accounts"][0]) if job.get("accounts") else None
     env = cfg["apps"].get("environment", {})
     creds = (f"Login: {acc['user']}  password/PIN: {acc['password'] or '(none, OTP only)'}  OTP: {otp(cfg) or '(ask: none configured)'}"
              if acc and acc["user"] else "No test account configured: test only what is reachable without logging in, and report that login was not covered.")
@@ -346,11 +370,11 @@ def case_prompt(cfg, job, run_id, market_data):
     if actors:
         login = "You control two agents, each in its own browser:\n" + "\n".join(
             f"- {a}: tools prefixed `mcp__app_{a}__`. Login: {acc['user']}  password/PIN: {acc['password'] or '(none, OTP only)'}"
-            for a, acc in ((a, resolve_account(cfg, m, f"agent_{i}")) for i, a in enumerate(actors, 1)))
+            for a, acc in ((a, resolve_account(cfg, m, s)) for a, s in zip(actors, job["accounts"])))
     else:
-        acc = resolve_account(cfg, m, "agent_1")
+        acc = resolve_account(cfg, m, job["accounts"][0])
         login = f"Login: {acc['user']}  password/PIN: {acc['password'] or '(none, OTP only)'}"
-    fields = ("id", "area", "priority", "given", "when", "then", "stop_before_submit", "assumed", "human_results")
+    fields = ("id", "area", "priority", "given", "when", "then", "stop_before_submit", "assumed")  # not human_results: testers must not see the answer
     text = yaml.safe_dump([{k: c[k] for k in fields if k in c} for c in cases], allow_unicode=True, sort_keys=False)
     qs = [q for q in cfg["open_questions"]
           if any(w[:5].lower() in a.lower() for a in areas for w in q["area"].split() if len(w) > 3) or q["area"] == "All"]
@@ -375,12 +399,14 @@ These come from the client's own test repository. Follow "Written cases" in your
 
 ## Rules
 - Test data: {yaml.safe_dump(market_data.get(m, {}), allow_unicode=True, default_flow_style=True).strip()}, phone prefix {cfg['apps']['markets'][m].get('phone_prefix', '')}
-- Only create data whose name starts with QA-AGENCY-{run_id}. Only change, transfer or delete records you created. Clean up at the end.
+- Only create data whose name starts with QA-AGENCY-{run_id}-{cell['surface']}-{'-'.join(job['id'].split('-')[-2:])}. Only change, transfer or delete records you created. Clean up at the end.
 - Never contact real clients or staff. For Call, WhatsApp, Email and share options, check the option and the prefilled text, then go back without sending.
-- Time box: about {job.get('minutes', 20)} minutes. Record a result for every case, even if it is `not_run`.
+- Other testers may be working in the same market with other logins. Ignore records you did not create.
+- Time box: about {job.get('minutes', 20)} minutes. The session can be stopped at any moment, so save each result before you start the next case.
 
 ## Output (mandatory)
-- `case_results.jsonl`: one line per case, {{"id","status":"pass|fail|blocked|not_available|question|not_run","actual","evidence":[]}}.
+- `results/<case id>.json`: one file per case, written as soon as that case is decided and before anything else:
+  {{"id","status":"pass|fail|blocked|not_available|question|not_run","actual","evidence":[]}}.
 - `findings.jsonl`: one line per failed case (finding schema above, plus "case_id").
 - `summary.md`: a table of case, status and one-line reason, then what blocked you.
 """
@@ -420,7 +446,26 @@ Tester finding schema reference:
 
 
 # ---------------------------------------------------------------- execution
-def claude(args, prompt, cwd, minutes, log):
+def call_record(f, rc):
+    """Cost and size of one Claude call, from its JSON output (missing when it was killed)."""
+    try:
+        o = json.loads(f.read_text())
+    except (OSError, ValueError):
+        o = {}
+    o = o if isinstance(o, dict) else {}
+    use = list((o.get("modelUsage") or {}).values())
+    total = lambda k: sum(u.get(k, 0) for u in use)
+    ended = "timeout" if rc == 124 else o.get("terminal_reason") or o.get("subtype") or f"exit code {rc}"
+    return {"rc": rc, "ended": ended, "model": " ".join(o.get("modelUsage") or {}),
+            "turns": o.get("num_turns", ""), "seconds": round(o.get("duration_ms", 0) / 1000),
+            "cost_usd": round(o.get("total_cost_usd") or 0, 4), "input": total("inputTokens"),
+            "output": total("outputTokens"), "cache_read": total("cacheReadInputTokens"),
+            "cache_write": total("cacheCreationInputTokens"),
+            # False when Claude never got to work (plan limit, not signed in): says nothing about the cases
+            "started": rc == 124 or bool(use)}
+
+
+def claude(args, prompt, cwd, minutes, log, out="claude_output.json"):
     cmd = [args.claude_bin, "-p", prompt, "--output-format", "json",
            "--strict-mcp-config", "--mcp-config", str(cwd / "mcp.json"),
            "--allowedTools", "mcp__app", "mcp__app_agent_a", "mcp__app_agent_b", "Write", "Read", "Edit",
@@ -430,26 +475,66 @@ def claude(args, prompt, cwd, minutes, log):
         cmd += ["--model", args.model]
     try:
         r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=minutes * 60)
-        (cwd / "claude_output.json").write_text(r.stdout or "")
+        (cwd / out).write_text(r.stdout or "")
         if r.returncode:
             (cwd / "claude_stderr.txt").write_text(r.stderr or "")
-        log(f"  done {cwd.name} rc={r.returncode}")
-        return r.returncode
+        rec = call_record(cwd / out, r.returncode)
+        log(f"  done {cwd.name} rc={r.returncode} {rec['ended']} ${rec['cost_usd']}")
     except subprocess.TimeoutExpired:
         log(f"  TIMEOUT {cwd.name} after {minutes} min")
         (cwd / "summary.md").write_text(f"Timed out after {minutes} minutes.\n")
-        return 124
+        rec = call_record(cwd / out, 124)
+    args.usage.append({"call": f"{cwd.name}/{out.removesuffix('.json')}", **rec})
+    return rec
 
 
 def run_job(args, cfg, job, run_dir, run_id, secrets, market_data, log):
     d = run_dir / "jobs" / job["id"]
     (d / "evidence").mkdir(parents=True, exist_ok=True)
+    (d / "results").mkdir(exist_ok=True)
     (d / "mcp.json").write_text(json.dumps(mcp_config(job["cell"]["surface"], d / "evidence", secrets, job["cell"], actors=job.get("actors")), indent=2))
     job["minutes"] = args.minutes_per_job
     prompt = (case_prompt if job.get("cases") else tester_prompt)(cfg, job, run_id, market_data)
     (d / "prompt.md").write_text(prompt)
-    log(f"  start {job['id']}  {job.get('cases') or job['use_cases']}")
-    return claude(args, prompt, d, args.minutes_per_job, log)
+    log(f"  start {job['id']}  {job.get('cases') or job['use_cases']}  as {', '.join(job.get('accounts', [])) or 'no login'}")
+    job["call"] = claude(args, prompt, d, args.minutes_per_job, log)
+
+
+def run_jobs(jobs, cfg, par, start, log=print):
+    """Run jobs side by side. Two jobs never share a login, and each phone platform runs one job at a time,
+    so a job starts only when its login(s) and its device are free. Jobs behind a waiting one may overtake it."""
+    pending, running, busy = list(jobs), {}, set()
+
+    def claim(job):
+        cell = job["cell"]
+        slot, n = account_needs(cfg, job)
+        slots = [slot] if slot else [s for s in login_pool(cfg, cell["market"]) if f"{cell['market']}.{s}" not in busy][:n]
+        take = {f"{cell['market']}.{s}" for s in slots}
+        if cell["surface"] != "web":
+            take.add(f"device.{cell['surface']}")
+        if (not slot and len(slots) < n) or take & busy:
+            return None
+        job["accounts"] = slots
+        return take
+
+    with cf.ThreadPoolExecutor(max_workers=max(1, len(pending))) as ex:
+        while pending or running:
+            for job in list(pending):
+                web = job["cell"]["surface"] == "web"
+                if web and sum(j["cell"]["surface"] == "web" for j, _ in running.values()) >= par:
+                    continue
+                take = claim(job)
+                if take is not None:
+                    busy |= take
+                    pending.remove(job)
+                    running[ex.submit(start, job)] = (job, take)
+            if not running:
+                raise RuntimeError(f"no free login for {[j['id'] for j in pending]}")
+            for fut in cf.wait(running, return_when=cf.FIRST_COMPLETED).done:
+                job, take = running.pop(fut)
+                busy -= take
+                if fut.exception():  # one broken job must not cost the night's report
+                    log(f"  ERROR {job['id']}: {fut.exception()!r}")
 
 
 def run_scenario(args, cfg, scen, cell, run_dir, run_id, secrets, log):
@@ -467,7 +552,7 @@ def po_step(args, run_dir, prompt, name, log):
     (run_dir / "mcp.json").write_text(json.dumps({"mcpServers": {}}))
     (run_dir / f"{name}_prompt.md").write_text(prompt)
     log(f"PO: {name}")
-    return claude(args, prompt, run_dir, 15, log)
+    return claude(args, prompt, run_dir, 15, log, out=f"{name}_output.json")
 
 
 def charter_prompt(cfg, p, run_id, coverage, target):
@@ -490,41 +575,57 @@ Write `charter.md` in the working directory: steps 1-3 of your role (change summ
 jobs), plus a list of coverage gaps (what this run does NOT cover and what we need from the client to cover it)."""
 
 
-def collect_case_results(cfg, client, run_dir, run_id, jobs, log):
-    """Merge every job's case_results.jsonl into case_results.csv and the history that drives rotation."""
+def collect_case_results(cfg, client, run_dir, run_id, jobs, log, save_history=True):
+    """Merge every job's results/*.json into case_results.csv and the history that drives rotation."""
     lib = {c["id"]: c for c in cfg["cases"]}
-    rows = []
+    rows, tried = [], {}
     for j in jobs:
         if not j.get("cases"):
             continue
         got = {}
-        f = run_dir / "jobs" / j["id"] / "case_results.jsonl"
-        for line in f.read_text(errors="ignore").splitlines() if f.exists() else []:
+        for f in (run_dir / "jobs" / j["id"] / "results").glob("*.json"):
             try:
-                r = json.loads(line)
+                r = json.loads(f.read_text(errors="ignore"))
                 got[r["id"]] = r
             except (ValueError, KeyError, TypeError):
-                log(f"  unreadable case result in {j['id']}")
+                log(f"  unreadable case result {j['id']}/{f.name}")
+        call = j.get("call", {})
         for cid in j["cases"]:
-            r = got.get(cid, {"status": "not_run", "actual": "no result recorded"})
+            r = got.get(cid, {"status": "not_run", "actual": f"no result recorded, session ended: {call.get('ended', 'never started')}"})
             c, cell = lib[cid], j["cell"]
             human = c.get("human_results", {})
             rows.append({"case": cid, "sheet": c["sheet"], "area": c["area"], "priority": c["priority"],
                          "market": cell["market"], "surface": cell["surface"], "status": r.get("status", "not_run"),
                          "human_po": human.get("po", ""), "human_others": human.get("others", ""),
                          "given": c["given"], "when": c["when"], "actual": r.get("actual", "")})
+            tried[f"{cid}|{cell['market']}|{cell['surface']}"] = call.get("started", False)
     if not rows:
         return
     with open(run_dir / "case_results.csv", "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.DictWriter(fh, fieldnames=list(rows[0]))
         w.writeheader()
         w.writerows(rows)
-    hist = cfg["case_history"]
-    for r in rows:
-        if r["status"] != "not_run":  # never started: stays first in line for the next run
-            hist[f"{r['case']}|{r['market']}|{r['surface']}"] = {"status": r["status"], "run_id": run_id}
-    (ROOT / "runs" / client / "case_history.json").write_text(json.dumps(hist, indent=1))
+    if save_history:
+        hist = cfg["case_history"]
+        for r in rows:
+            key = f"{r['case']}|{r['market']}|{r['surface']}"
+            if r["status"] != "not_run":
+                hist[key] = {"status": r["status"], "run_id": run_id}
+            elif tried[key]:  # move it back in line; our own open failure stays a failure
+                old = hist.get(key, {}).get("status")
+                hist[key] = {"status": "fail" if old == "fail" else "not_run", "run_id": run_id}
+        (ROOT / "runs" / client / "case_history.json").write_text(json.dumps(hist, indent=1))
     log(f"cases: {dict(collections.Counter(r['status'] for r in rows))} -> {run_dir / 'case_results.csv'}")
+
+
+def write_usage(run_dir, usage, log):
+    if not usage:
+        return
+    with open(run_dir / "usage.csv", "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(usage[0]))
+        w.writeheader()
+        w.writerows(usage)
+    log(f"usage: {len(usage)} Claude calls, ${sum(u['cost_usd'] for u in usage):.2f} at API prices -> {run_dir / 'usage.csv'}")
 
 
 def triage_prompt(cfg, run_dir, run_id):
@@ -567,16 +668,20 @@ def main():
     ap.add_argument("--max-cases", type=int, default=0, help="override cases.coverage.<level>.max_cases per cell")
     ap.add_argument("--no-cases", action="store_true")
     ap.add_argument("--no-scenarios", action="store_true")
+    ap.add_argument("--no-po", action="store_true", help="skip the PO's charter and triage calls")
+    ap.add_argument("--no-history", action="store_true", help="do not let this run change the case rotation")
+    ap.add_argument("--run-id", default="", help="name of the run folder (default: date and time)")
     ap.add_argument("--model", default="")
     ap.add_argument("--claude-bin", default=os.environ.get("CLAUDE_BIN", "claude"))
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
+    a.usage = []
 
     if load_dotenv:
         load_dotenv(ROOT / ".env")
     cfg = load(a.client)
     p = plan(cfg, a.coverage, a.target, a)
-    run_id = datetime.datetime.now().strftime("%Y%m%d-%H%M")
+    run_id = a.run_id or datetime.datetime.now().strftime("%Y%m%d-%H%M")
     run_dir = ROOT / "runs" / a.client / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "plan.json").write_text(json.dumps(p, indent=2, ensure_ascii=False))
@@ -603,32 +708,35 @@ def main():
     if not ready:
         sys.exit("Nothing runnable: fill surfaces.web.base_urls / app_ids in apps.yaml (and enabled: true).")
 
+    # two runs at once would share logins
+    lock = open(ROOT / "runs" / a.client / ".lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(f"Another {a.client} run is still going. Try again when it has finished.")
+
     # written cases all start from a logged-in agent: without logins they would only burn budget
-    def has_login(j):
-        slots = ["agent_1", "agent_2"] if j.get("actors") else ["agent_1"]
-        return all((resolve_account(cfg, j["cell"]["market"], s) or {}).get("user") for s in slots)
-    no_login = [j for j in ready if j.get("cases") and not has_login(j)]
+    no_login = [j for j in ready if j.get("cases")
+                and len(login_pool(cfg, j["cell"]["market"])) < account_needs(cfg, j)[1]]
     if no_login:
         log(f"  skipped {len(no_login)} written-case jobs: logins missing in .env")
         ready = [j for j in ready if j not in no_login]
+    for m in sorted({j["cell"]["market"] for j in ready}):
+        log(f"  {m}: {len(login_pool(cfg, m))} agent logins, so at most that many testers at once")
 
     secrets = run_dir / "secrets.env"
     write_secrets(cfg, secrets)
     market_data = next((s.get("data_by_market", {}) for s in cfg["scenarios"]), {})
     try:
-        po_step(a, run_dir, charter_prompt(cfg, p, run_id, a.coverage, a.target), "charter", log)
+        if not a.no_po:
+            po_step(a, run_dir, charter_prompt(cfg, p, run_id, a.coverage, a.target), "charter", log)
 
         par = a.parallel or cfg["schedules"].get("budget", {}).get("max_parallel_cells", 4)
         web = [j for j in ready if j["cell"]["surface"] == "web"]
-        mobile = [j for j in ready if j["cell"]["surface"] != "web"]
-        with cf.ThreadPoolExecutor(max_workers=par) as ex:
-            futs = [ex.submit(run_job, a, cfg, j, run_dir, run_id, secrets, market_data, log) for j in web]
-            # one emulator/simulator per platform -> mobile jobs run one at a time
-            for j in mobile:
-                run_job(a, cfg, j, run_dir, run_id, secrets, market_data, log)
-            cf.wait(futs)
+        run_jobs(ready, cfg, par,
+                 lambda j: run_job(a, cfg, j, run_dir, run_id, secrets, market_data, log), log)
 
-        collect_case_results(cfg, a.client, run_dir, run_id, ready, log)
+        collect_case_results(cfg, a.client, run_dir, run_id, ready, log, save_history=not a.no_history)
 
         if not a.no_scenarios:
             done = set()
@@ -640,9 +748,11 @@ def main():
                     done.add(key)
                     run_scenario(a, cfg, scen, j["cell"], run_dir, run_id, secrets, log)
 
-        po_step(a, run_dir, triage_prompt(cfg, run_dir, run_id), "triage", log)
-        log(f"report: {run_dir / 'report.md'}")
+        if not a.no_po:
+            po_step(a, run_dir, triage_prompt(cfg, run_dir, run_id), "triage", log)
+            log(f"report: {run_dir / 'report.md'}")
     finally:
+        write_usage(run_dir, a.usage, log)
         secrets.unlink(missing_ok=True)
 
 

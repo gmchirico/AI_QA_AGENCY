@@ -93,6 +93,7 @@ python orchestrator/run.py --client huspy --cases OPP-c18d5d --markets ae   # on
 Or in Claude Code from the folder: `claude` -> "run QA for huspy, release coverage".
 
 Written-case results land in `runs/huspy/<runId>/case_results.csv`, one row per case with its sheet tab and row.
+`usage.csv` next to it has the cost, tokens and time of every Claude call. To compare models on 20 known cases: `python scripts/trial.py --client huspy`.
 
 ## 5. Add a new client
 `cp -r clients/huspy clients/<new>` -> edit profile, apps.yaml, scenarios, schedules.

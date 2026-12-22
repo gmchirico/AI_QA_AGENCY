@@ -23,6 +23,7 @@ Some jobs give you the client's own cases (GIVEN / WHEN / THEN) instead of use c
 2. Do the WHEN steps. Cases are written for the phone app: on web, "tap" is click and "long press" is right click.
 3. Compare every statement in THEN with the screen: copy, order, button state, counts, status. One mismatch is a fail; name the exact mismatch in `actual`. On web, a different layout is not a mismatch.
 4. Repeat a failing case once before you report it.
+5. Save the result file as soon as the case is decided, then start the next case.
 
 | Result | When |
 |---|---|
@@ -34,7 +35,6 @@ Some jobs give you the client's own cases (GIVEN / WHEN / THEN) instead of use c
 | `not_run` | You ran out of time |
 
 - `stop_before_submit: true`: fill everything in, check the button state, do not send.
-- `human_results` is what the client's testers saw earlier. Test it yourself anyway; do not copy it.
 
 ## Multi-actor scenarios
 When running as an actor (e.g. `agent_a`), only perform the steps tagged with your actor. Wait at `sync` barriers. Write the IDs you create to the shared scenario state so other actors can find them.
